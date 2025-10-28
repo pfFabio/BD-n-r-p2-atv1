@@ -1,0 +1,84 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.1
+    container_name: zookeeper
+    hostname: zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - kafka-network
+
+  kafka:
+    # Versão padronizada para 7.5.1 (consistente com Zookeeper)
+    image: confluentinc/cp-kafka:7.5.1
+    container_name: kafka
+    hostname: kafka
+    ports:
+      # Porta externa para acessar da sua máquina
+      - "9092:9092"
+      # Porta interna para comunicação entre os containers (producer/consumer)
+      - "29092:29092"
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      
+      # *** ESSENCIAL: Configuração de escuta interna e externa ***
+      # PLAINTEXT://kafka:29092 -> Endereço interno para outros containers
+      # PLAINTEXT_HOST://localhost:9092 -> Endereço externo para sua máquina
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
+      
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - kafka-network
+
+  # 3. Serviço Produtor (API Web)
+  producer-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # *** DIRECIONA PARA O ESTÁGIO 'producer_stage' ***
+      target: producer_stage
+    container_name: fastapi_producer
+    ports:
+      - "8000:8000"
+    depends_on:
+      - kafka
+    restart: on-failure
+    environment:
+      # Passa o endereço INTERNO correto do Kafka para a aplicação Python
+      KAFKA_BOOTSTRAP_SERVERS: 'kafka:29092'
+    networks:
+      - kafka-network
+
+  # 4. Serviço Consumidor (Worker)
+  consumer-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # *** DIRECIONA PARA O ESTÁGIO 'consumer_stage' ***
+      target: consumer_stage
+    container_name: python_consumer
+    # O consumidor também depende do Kafka
+    depends_on:
+      - kafka
+    restart: on-failure
+    environment:
+      # Passa o endereço INTERNO correto do Kafka para a aplicação Python
+      KAFKA_BOOTSTRAP_SERVERS: 'kafka:29092'
+    networks:
+      - kafka-network
+
+# 5. Definição da Rede
+networks:
+  kafka-network:
+    driver: bridge
